@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Moon, Big Sky — built from one prompt</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #191419; color: #ffffff;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { text-align: center; padding: 16px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 12px; color: #d8c9d4; font-size: 14px; }
+  p.sub code {
+    background: #2c1b2e; border: 1px solid #c41c83; border-radius: 6px;
+    padding: 2px 8px; font-size: 13px; color: #ffd94d;
+  }
+  canvas {
+    background: #120a18; border: 3px solid #c41c83; border-radius: 12px;
+    width: min(94vw, 1240px); height: auto; touch-action: none;
+  }
+  .row { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
+  button {
+    background: #c41c83; color: #fff; border: 0; border-radius: 999px;
+    padding: 10px 22px; font-size: 16px; font-weight: 700; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.15); }
+  button.ghost { background: #2c1b2e; border: 1px solid #c41c83; }
+  .keys { color: #d8c9d4; font-size: 13px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Little Moon, Big Sky</h1>
+  <p class="sub">One prompt in, one game out — <code>make a tiny browser game where a little moon catches falling comets and dodges asteroids</code></p>
+  <canvas id="game" width="960" height="600"></canvas>
+  <div class="row">
+    <button id="startBtn" type="button">Start — 60 seconds</button>
+    <button id="autoBtn" type="button" class="ghost">Watch the agent play</button>
+  </div>
+  <div class="keys">← → arrow keys, A / D, or drag on touch screens. Golden comets are worth 3. Asteroids cost a life — you have 3.</div>
+</div>
+<script type="module">
+import { W, H, createGame, step, draw, autopilot } from "./sim.js";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const startBtn = document.getElementById("startBtn");
+const autoBtn = document.getElementById("autoBtn");
+
+let game = createGame((Date.now() % 100000) | 0);
+let running = false;
+let auto = false;
+let last = performance.now();
+let keys = { left: false, right: false };
+
+function input() {
+  if (auto) return autopilot(game);
+  let v = 0;
+  if (keys.left) v -= 1;
+  if (keys.right) v += 1;
+  return v;
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  // window.__manual pauses the live loop so a capture script can step the
+  // game deterministically, one frame at a time, and screenshot each step.
+  if (running && !game.over && !window.__manual) step(game, input(), dt);
+  draw(game, ctx);
+  requestAnimationFrame(frame);
+}
+
+function start(autoMode) {
+  game = createGame((Date.now() % 100000) | 0);
+  auto = autoMode;
+  running = true;
+  startBtn.textContent = "Restart";
+  autoBtn.textContent = auto ? "Take over" : "Watch the agent play";
+}
+
+startBtn.addEventListener("click", () => start(false));
+autoBtn.addEventListener("click", () => {
+  if (!running || !auto) start(true);
+  else { auto = false; autoBtn.textContent = "Watch the agent play"; }
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.left = true;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = true;
+  if (e.key === " " && !running) start(false);
+});
+window.addEventListener("keyup", (e) => {
+  if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.left = false;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = false;
+});
+
+let dragging = false;
+function pointerX(e) {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+  return (x / r.width) * W;
+}
+canvas.addEventListener("pointerdown", (e) => { dragging = true; game.moonX = pointerX(e); });
+window.addEventListener("pointermove", (e) => { if (dragging) game.moonX = pointerX(e); });
+window.addEventListener("pointerup", () => { dragging = false; });
+
+// Attract mode: the agent plays by itself until the player starts.
+auto = true;
+running = true;
+// Capture hook: step the real game once (autopilot) and redraw, so a
+// headless capture gets one exact frame per call, at 30 fps.
+window.__comet = {
+  stepOnce(dt) {
+    if (!game.over) step(game, autopilot(game), dt);
+    draw(game, ctx);
+    return { score: game.score, lives: game.lives, over: game.over };
+  },
+  restart(seed) {
+    game = createGame(seed);
+    auto = true;
+    running = true;
+  },
+};
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
